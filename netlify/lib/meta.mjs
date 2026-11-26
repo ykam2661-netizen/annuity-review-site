@@ -16,7 +16,6 @@ export const VALUES = {
   application: [25,           25,    50,    100,   150,   200],
   schedule:    [250,          250,   500,   1000,  1500,  2000],
 };
-export const CLOSE_VALUE = 5000;
 export const tierFor = (savings) => TIERS[savings] ?? 0;
 export const valueFor = (tier, kind = "application") => (VALUES[kind] || VALUES.application)[tier] ?? VALUES[kind][0];
 
