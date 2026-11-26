@@ -112,3 +112,32 @@ export async function syncStages(req, { dryRun = false } = {}) {
   }
   return report;
 }
+
+// Manual resend, e.g. to test: everyone sitting in the given stages is sent now (event time = now, so
+// Meta accepts people who moved more than 7 days ago). People in a later stage also get the earlier
+// stage events they must have passed (in follow-up => they came to the meeting).
+const SHOWED_LATER = { attended: ["followup", "qualified", "closed"] };
+export async function resendStages(req, keys, { dryRun = false } = {}) {
+  const opps = await pipelineOpportunities();
+  const report = { checked: opps.length, sent: [] };
+  for (const o of opps) {
+    const cur = STAGES[o.pipelineStageId];
+    if (!cur || !o.contactId) continue;
+    const who = o.contact?.name || o.name || o.contactId;
+    const todo = keys.filter((k) => k === cur.key || (SHOWED_LATER[k] || []).includes(cur.key));
+    let contact;
+    for (const k of todo) {
+      const stage = stageByKey(k);
+      if (!stage) continue;
+      if (dryRun) { report.sent.push({ who, inStage: cur.label, event: stage.event, value: stage.value, dryRun: true }); continue; }
+      contact = contact || (await ghl(`/contacts/${o.contactId}`)).data?.contact || {};
+      const r = await sendStageEvent(req, stage, o.contactId, { contact });
+      if (r.ok) {
+        await markSent(o.contactId, stage.key, { event: stage.event, value: stage.value, from: "resend" });
+        await ghl(`/contacts/${o.contactId}/notes`, { method: "POST", body: { body: `Meta: ${stage.label} sent as ${stage.event} ($${stage.value}).` } });
+      }
+      report.sent.push({ who, inStage: cur.label, event: stage.event, value: stage.value, received: r.received || 0, matchKeys: r.userKeys, error: r.error });
+    }
+  }
+  return report;
+}

@@ -106,7 +106,8 @@ export async function sendEvent(req, { eventName, eventId, value, user, sourceUr
     const t = await r.text();
     if (!r.ok) console.error(`CAPI ${eventName} -> ${r.status}`, t.slice(0, 400));
     else console.log(`CAPI ${eventName} ok`, t.slice(0, 200), "keys:", Object.keys(user || {}).filter((k) => user[k]).join(","));
-    return { ok: r.ok };
+    let j = {}; try { j = JSON.parse(t); } catch {}
+    return { ok: r.ok, received: j.events_received || 0, error: j.error?.message, userKeys: Object.keys(user || {}).filter((k) => user[k]) };
   } catch (e) {
     console.error(`CAPI ${eventName} failed`, e?.message);
     return { ok: false };
