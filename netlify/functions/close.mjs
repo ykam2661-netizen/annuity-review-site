@@ -1,8 +1,8 @@
 import { env, ghl, json } from "../lib/ghl.mjs";
-import { stageByKey, sendStageEvent, markSent, wasSent } from "../lib/stages.mjs";
+import { stageByKey, sendStageEvent, markSent, wasSent, NOT_SENT } from "../lib/stages.mjs";
 
 // Optional GHL workflow webhook, for an instant send when an opportunity changes stage:
-//   https://chapterretire.cc/api/close?key=<CLOSE_WEBHOOK_KEY>&stage=<talking|booked|confirmed|attended|qualified|followup|closed|missed|lost>
+//   https://chapterretire.cc/api/close?key=<CLOSE_WEBHOOK_KEY>&stage=<talking|booked|confirmed|attended|qualified|followup|closed>
 // The 5-minute pipeline sync (stage-sync) sends the same events without it. Both use the same event id,
 // and each contact + stage is sent only once.
 export const config = { path: "/api/close" };
@@ -12,7 +12,9 @@ export default async (req) => {
   const url = new URL(req.url);
   const key = env("CLOSE_WEBHOOK_KEY");
   if (!key || url.searchParams.get("key") !== key) return json({ ok: false, error: "unauthorized" }, 401);
-  const stage = stageByKey(url.searchParams.get("stage") || "closed");
+  const stageKey = url.searchParams.get("stage") || "closed";
+  if (NOT_SENT.includes(stageKey)) return json({ ok: true, stage: stageKey, sent: false, reason: "not sent to Meta" });
+  const stage = stageByKey(stageKey);
   if (!stage) return json({ ok: false, error: "unknown_stage" }, 400);
 
   let b = {};

@@ -6,20 +6,22 @@ import { userData, sendEvent } from "./meta.mjs";
    Every few minutes we read the pipeline. When a contact sits in one of the stages below and that
    stage has not been sent for them yet, we send the stage's event and value to Meta (Conversions API),
    matched to the person with their contact details and, for site leads, the click data saved when they
-   applied. Each contact + stage is sent once. Change values here. */
+   applied. Each contact + stage is sent once. Change values here.
+   Standard Meta events only: this pixel is under Meta's financial-services "core setup", which drops
+   custom-named events, so a custom event name would never show in Events Manager or Ads Manager.
+   7. Missed meeting and 10. Not interested / Lost are not sent (no fitting standard event); track them in GHL. */
 export const PIPELINE_ID = "y19SWoy5DRmwRCmyqcrq";
 export const STAGES = {
-  "5c7f184f-a3ff-49ee-9438-295f8bc39a15": { key: "talking",   event: "Contact",          value: 100,  label: "3. Talking with us" },
-  "5aa2b609-015d-448e-8c3f-18f2a763b419": { key: "booked",    event: "Schedule",         value: 500,  label: "4. Meeting booked" },
-  "edb6b422-1979-4d47-a0f3-beb6a649122e": { key: "confirmed", event: "MeetingConfirmed", value: 1000, label: "5. Meeting confirmed" },
-  "99e95789-6a03-459a-a44a-5ede620e2b16": { key: "attended",  event: "AttendedMeeting",  value: 2000, label: "6. Came to meeting" },
-  "bf9c38fa-34a7-489c-a4ba-604213801848": { key: "qualified", event: "QualifiedLead",    value: 3000, label: "Qualified" },
-  "52d9d233-7708-43ba-907a-efbbb763295b": { key: "followup",  event: "Lead",             value: 4000, label: "8. Follow-up call after meeting" },
-  "8835ebdf-ea53-4f7e-b880-2ad6824da225": { key: "closed",    event: "Purchase",         value: 5000, label: "9. Client - signed" },
-  // Not valued, sent so Meta can see who drops off.
-  "67231f4c-3879-4995-8dd9-846f19b98871": { key: "missed",    event: "MissedMeeting",    value: 0,    label: "7. Missed meeting" },
-  "1522c46f-f454-44f5-a245-7678da6866b2": { key: "lost",      event: "LeadLost",         value: 0,    label: "10. Not interested / Lost" },
+  "5c7f184f-a3ff-49ee-9438-295f8bc39a15": { key: "talking",   event: "Contact",              value: 100,  label: "3. Talking with us" },
+  "5aa2b609-015d-448e-8c3f-18f2a763b419": { key: "booked",    event: "Schedule",             value: 500,  label: "4. Meeting booked" },
+  "edb6b422-1979-4d47-a0f3-beb6a649122e": { key: "confirmed", event: "CompleteRegistration", value: 1000, label: "5. Meeting confirmed" },
+  "99e95789-6a03-459a-a44a-5ede620e2b16": { key: "attended",  event: "StartTrial",           value: 2000, label: "6. Came to meeting" },
+  "bf9c38fa-34a7-489c-a4ba-604213801848": { key: "qualified", event: "Subscribe",            value: 3000, label: "Qualified" },
+  "52d9d233-7708-43ba-907a-efbbb763295b": { key: "followup",  event: "Lead",                 value: 4000, label: "8. Follow-up call after meeting" },
+  "8835ebdf-ea53-4f7e-b880-2ad6824da225": { key: "closed",    event: "Purchase",             value: 5000, label: "9. Client - signed" },
 };
+// Old webhook stage names that are no longer sent to Meta.
+export const NOT_SENT = ["missed", "lost"];
 export const stageByKey = (k) => Object.values(STAGES).find((s) => s.key === k);
 
 // Meta only accepts events from the last 7 days.
