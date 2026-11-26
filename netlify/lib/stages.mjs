@@ -17,7 +17,7 @@ export const STAGES = {
   "edb6b422-1979-4d47-a0f3-beb6a649122e": { key: "confirmed", event: "CompleteRegistration", value: 1000, label: "5. Meeting confirmed" },
   "99e95789-6a03-459a-a44a-5ede620e2b16": { key: "attended",  event: "StartTrial",           value: 2000, label: "6. Came to meeting" },
   "bf9c38fa-34a7-489c-a4ba-604213801848": { key: "qualified", event: "Subscribe",            value: 3000, label: "Qualified" },
-  "52d9d233-7708-43ba-907a-efbbb763295b": { key: "followup",  event: "Lead",                 value: 4000, label: "8. Follow-up call after meeting" },
+  "52d9d233-7708-43ba-907a-efbbb763295b": { key: "followup",  event: "Lead",                 value: 6000, label: "8. Follow-up call after meeting" },
   "8835ebdf-ea53-4f7e-b880-2ad6824da225": { key: "closed",    event: "Purchase",             value: 5000, label: "9. Client - signed" },
 };
 // Old webhook stage names that are no longer sent to Meta.
