@@ -1,0 +1,159 @@
+import { cfg, env, ghl, signToken, toE164 } from "./ghl.mjs";
+import { tierFor, valueFor, userData, sendEvent } from "./meta.mjs";
+
+const LABELS = { retired: "Currently retired", worry: "Biggest retirement worry", savings: "Retirement savings", timeline: "Decision timeline" };
+const OPEN = ["Yes", "Depends on the Advisor", "No"];
+const clip = (v, n) => String(v ?? "").slice(0, n);
+
+// Create or update the GHL contact, save the survey answers as a note, and send the
+// server-side SubmitApplication event. Returns the contact id, value tier and a booking token.
+export async function createLead(req, b) {
+  const name = String(b.fullName || "").trim().replace(/\s+/g, " ").slice(0, 120);
+  const email = String(b.email || "").trim().toLowerCase().slice(0, 200);
+  const phone = toE164(b.phone);
+  if (!name || !phone || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { ok: false, status: 400, error: "invalid" };
+
+  const c = cfg();
+  if (!c.token || !c.locationId) return { ok: false, status: 500, error: "not_configured" };
+
+  const [firstName, ...rest] = name.split(" ");
+  const lastName = rest.join(" ");
+  const answers = b.answers && typeof b.answers === "object" ? b.answers : {};
+  const attr = b.attribution && typeof b.attribution === "object" ? b.attribution : {};
+  const tier = tierFor(answers.savings);
+  const value = valueFor(tier, "application");
+
+  const up = await ghl("/contacts/upsert", {
+    method: "POST",
+    body: {
+      locationId: c.locationId,
+      firstName,
+      lastName,
+      name,
+      email,
+      phone,
+      timezone: typeof b.tz === "string" ? b.tz.slice(0, 60) : undefined,
+      source: "Next Chapter Retirement - Annuity Review Site",
+      tags: [c.tag],
+    },
+  });
+  const contactId = up.data?.contact?.id;
+  if (!up.ok || !contactId) return { ok: false, status: 502, error: "ghl_contact" };
+
+  // Make sure the tag is added even if the contact already existed.
+  await ghl(`/contacts/${contactId}/tags`, { method: "POST", body: { tags: [c.tag] } });
+
+  const lines = ["Annuity Review survey answers:"];
+  for (const k of Object.keys(LABELS)) if (answers[k]) lines.push(`• ${LABELS[k]}: ${clip(answers[k], 120)}`);
+  lines.push(`• Meta values: application $${value}, if booked $${valueFor(tier, "schedule")}`);
+  const attrLines = Object.entries(attr).filter(([, v]) => v).map(([k, v]) => `• ${k}: ${clip(v, 300)}`);
+  if (attrLines.length) lines.push("", "Attribution:", ...attrLines);
+  await ghl(`/contacts/${contactId}/notes`, { method: "POST", body: { body: lines.join("\n") } });
+
+  // Server-side copy of the browser's SubmitApplication event (same event_id, so Meta counts it once).
+  await sendEvent(req, {
+    eventName: "SubmitApplication",
+    eventId: typeof b.leadEventId === "string" ? b.leadEventId.slice(0, 64) : "",
+    value,
+    sourceUrl: typeof attr.landingPage === "string" ? attr.landingPage : undefined,
+    user: userData(req, { email, phone, firstName, lastName, externalId: contactId, fbclid: attr.fbclid, fbclidAt: attr.fbclidAt }),
+  });
+
+  return { ok: true, contactId, tier, value, token: signToken(contactId, tier), name, email, phone };
+}
+
+// Put the appointment on the GHL calendar for an existing contact, then send the server-side Schedule event.
+export async function bookCall(req, { contactId, tier, start, open, eventId }) {
+  const value = valueFor(tier, "schedule");
+  const startMs = Date.parse(start);
+  if (!startMs || startMs < Date.now()) return { ok: false, status: 400, error: "bad_time" };
+  const answer = OPEN.includes(open) ? open : "";
+
+  const c = cfg();
+  if (!c.token || !c.calendarId || !c.locationId) return { ok: false, status: 500, error: "not_configured" };
+
+  const r = await ghl("/calendars/events/appointments", {
+    method: "POST",
+    version: "2021-04-15",
+    body: {
+      calendarId: c.calendarId,
+      locationId: c.locationId,
+      contactId,
+      startTime: start,
+      title: "Free Retirement Review",
+      appointmentStatus: "confirmed",
+      toNotify: true,
+    },
+  });
+
+  const id = r.data?.id || r.data?.appointment?.id || r.data?.event?.id;
+  if (!r.ok || !id) {
+    const msg = JSON.stringify(r.data || {}).toLowerCase();
+    if (msg.includes("slot") || msg.includes("available")) return { ok: false, status: 409, error: "taken" };
+    return { ok: false, status: 502, error: "ghl_book" };
+  }
+
+  if (answer) {
+    await ghl(`/contacts/${contactId}/notes`, { method: "POST", body: { body: `Booked Free Retirement Review.\n• Open to discussing annuities: ${answer}` } });
+  }
+
+  // Server-side Schedule event, matched to the person with their GHL contact details.
+  const ct = (await ghl(`/contacts/${contactId}`)).data?.contact || {};
+  await sendEvent(req, {
+    eventName: "Schedule",
+    eventId: typeof eventId === "string" ? eventId.slice(0, 64) : "",
+    value,
+    user: userData(req, { email: ct.email, phone: ct.phone, firstName: ct.firstName, lastName: ct.lastName, externalId: contactId }),
+  });
+
+  return { ok: true, appointmentId: id, start, value };
+}
+
+/* ---------- Project Blue inbound lead form ----------
+   The details step sends each lead to this Project Blue form, the same way the form does when
+   someone fills it in on Project Blue's own page. The person then texts the Project Blue number
+   from their own phone, which is the consent step. */
+const PB = "https://app.tryprojectblue.com";
+const PB_FORM_ID = () => env("PB_FORM_ID") || "1e38d6f6-f2e0-4379-bdf2-4311e5a42a40";
+const PB_FALLBACK = { deviceId: 1242, phone: "+16464064550" };
+let pbCache = { at: 0, form: null };
+
+async function withTimeout(promise, ms) {
+  let t;
+  return Promise.race([promise, new Promise((resolve) => { t = setTimeout(() => resolve(null), ms); })]).finally(() => clearTimeout(t));
+}
+
+// Device (texting number) for the form, from Project Blue's public form settings. Cached for 10 minutes.
+export async function projectBlueDevice() {
+  if (!pbCache.form || Date.now() - pbCache.at > 600000) {
+    const res = await withTimeout(fetch(`${PB}/api/public-inbound-lead-form/${PB_FORM_ID()}`, { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).catch(() => null), 2500);
+    if (res?.devices?.length) pbCache = { at: Date.now(), form: res };
+  }
+  const devices = pbCache.form?.devices || [];
+  const d = devices[Math.floor(Math.random() * devices.length)];
+  return d?.devicePhoneNumber ? { deviceId: d.id, phone: d.devicePhoneNumber } : PB_FALLBACK;
+}
+
+export async function sendToProjectBlue({ name, email, phone, attribution, pageUrl }) {
+  try {
+    const device = await projectBlueDevice();
+    const attr = attribution && typeof attribution === "object" ? attribution : {};
+    const keep = ["utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term", "gclid", "fbclid", "msclkid"];
+    const pbAttr = { referrer: "https://chapterretire.cc" };
+    for (const k of keep) if (attr[k]) pbAttr[k] = clip(attr[k], 300);
+    if (pageUrl) pbAttr.page_url = clip(pageUrl, 300);
+    const r = await withTimeout(
+      fetch(`${PB}/api/submit-inbound-leadform`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ inboundLeadFormId: PB_FORM_ID(), deviceId: Number(device.deviceId) || 0, leadName: name || null, leadEmail: email || null, leadPhone: phone, attribution: pbAttr }),
+      }).then((x) => x.ok).catch(() => false),
+      4000,
+    );
+    if (!r) console.error("Project Blue submit failed or timed out");
+    return !!r;
+  } catch (e) {
+    console.error("Project Blue submit error", e);
+    return false;
+  }
+}
