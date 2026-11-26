@@ -1,5 +1,6 @@
 import { cfg, env, ghl, signToken, toE164 } from "./ghl.mjs";
 import { tierFor, valueFor, userData, sendEvent, geoFrom } from "./meta.mjs";
+import { saveClickData, markSent } from "./stages.mjs";
 
 const LABELS = { retired: "Currently retired", worry: "Biggest retirement worry", savings: "Retirement savings", timeline: "Decision timeline" };
 const OPEN = ["Yes", "Depends on the Advisor", "No"];
@@ -67,6 +68,9 @@ export async function createLead(req, b) {
   });
 
   const person = { email, phone, firstName, lastName, fbclid: attr.fbclid, fbclidAt: attr.fbclidAt, fbp, fbc, geo };
+  // Keep the click and browser data so later pipeline events (met, signed...) match this person as well.
+  const u = userData(req, { fbclid: attr.fbclid, fbclidAt: attr.fbclidAt, fbp, fbc });
+  await saveClickData(contactId, { fbc: u.fbc, fbp: u.fbp, ip: u.client_ip_address, ua: u.client_user_agent, geo });
   return { ok: true, contactId, tier, value, token: signToken(contactId, tier), name, email, phone, person };
 }
 
@@ -119,6 +123,8 @@ export async function bookCall(req, { contactId, tier, start, open, eventId, per
     sourceUrl,
     user: userData(req, { ...p, externalId: contactId }),
   });
+  // The site already sent Schedule with its tier value; the pipeline sync must not send "Meeting booked" again.
+  await markSent(contactId, "booked", { event: "Schedule", value, from: "site" });
 
   return { ok: true, appointmentId: id, start, value };
 }

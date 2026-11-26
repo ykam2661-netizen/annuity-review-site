@@ -17,11 +17,6 @@ export const VALUES = {
   schedule:    [250,          250,   500,   1000,  1500,  2000],
 };
 export const CLOSE_VALUE = 5000;
-// Pipeline stages sent from GHL. Follow-up sits between the best booking ($2,000) and a close ($5,000).
-export const STAGE_EVENTS = {
-  followup: { event: "Lead", value: 2500, label: "Moved to Follow up Call" },
-  closed: { event: "Purchase", value: CLOSE_VALUE, label: "Closed client" },
-};
 export const tierFor = (savings) => TIERS[savings] ?? 0;
 export const valueFor = (tier, kind = "application") => (VALUES[kind] || VALUES.application)[tier] ?? VALUES[kind][0];
 
@@ -85,19 +80,19 @@ export function userData(req, { email, phone, firstName, lastName, externalId, f
 }
 
 // Sends one server-side event. Same event_id as the browser Pixel so Meta de-duplicates them.
-export async function sendEvent(req, { eventName, eventId, value, user, sourceUrl, actionSource = "website" }) {
+export async function sendEvent(req, { eventName, eventId, value, user, sourceUrl, actionSource = "website", eventTime, contentName = "Free Retirement Review" }) {
   const pixelId = env("META_PIXEL_ID");
   const token = env("META_CAPI_TOKEN");
   if (!pixelId || !token || !eventId) return { skipped: true };
   const body = {
     data: [{
       event_name: eventName,
-      event_time: Math.floor(Date.now() / 1000),
+      event_time: Math.floor((eventTime || Date.now()) / 1000),
       event_id: eventId,
       action_source: actionSource,
       event_source_url: actionSource === "website" ? (sourceUrl || req.headers.get("referer") || "https://chapterretire.cc/") : undefined,
       user_data: user,
-      custom_data: { value, currency: "USD", content_name: "Free Retirement Review" },
+      custom_data: { value, currency: "USD", content_name: contentName },
     }],
   };
   const test = env("META_TEST_EVENT_CODE");

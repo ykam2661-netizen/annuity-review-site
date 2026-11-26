@@ -1,10 +1,10 @@
 import { env, ghl, json } from "../lib/ghl.mjs";
-import { STAGE_EVENTS, userData, sendEvent } from "../lib/meta.mjs";
+import { stageByKey, sendStageEvent, markSent, wasSent } from "../lib/stages.mjs";
 
-// Called by GHL workflow webhooks when an opportunity moves stage in the Marketing Pipeline.
-//   Follow up Call -> https://chapterretire.cc/api/close?key=<CLOSE_WEBHOOK_KEY>&stage=followup  (Lead, $2,500)
-//   Closed Client  -> https://chapterretire.cc/api/close?key=<CLOSE_WEBHOOK_KEY>&stage=closed    (Purchase, $5,000)
-// Events go to Meta through the Conversions API, matched by the contact's email, phone, name and contact ID.
+// Optional GHL workflow webhook, for an instant send when an opportunity changes stage:
+//   https://chapterretire.cc/api/close?key=<CLOSE_WEBHOOK_KEY>&stage=<talking|booked|confirmed|attended|qualified|followup|closed|missed|lost>
+// The 5-minute pipeline sync (stage-sync) sends the same events without it. Both use the same event id,
+// and each contact + stage is sent only once.
 export const config = { path: "/api/close" };
 
 export default async (req) => {
@@ -12,30 +12,19 @@ export default async (req) => {
   const url = new URL(req.url);
   const key = env("CLOSE_WEBHOOK_KEY");
   if (!key || url.searchParams.get("key") !== key) return json({ ok: false, error: "unauthorized" }, 401);
-  const stage = url.searchParams.get("stage") || "closed";
-  const ev = STAGE_EVENTS[stage];
-  if (!ev) return json({ ok: false, error: "unknown_stage" }, 400);
+  const stage = stageByKey(url.searchParams.get("stage") || "closed");
+  if (!stage) return json({ ok: false, error: "unknown_stage" }, 400);
 
   let b = {};
   try { b = await req.json(); } catch {}
   const contactId = b.contact_id || b.contactId || b.contact?.id || "";
   if (!contactId) return json({ ok: false, error: "no_contact" }, 400);
+  if (await wasSent(contactId, stage.key)) return json({ ok: true, stage: stage.key, already: true });
 
-  // Pull the contact from GHL so matching data is complete even if the webhook payload is thin.
-  const ct = (await ghl(`/contacts/${contactId}`)).data?.contact || {};
-
-  const r = await sendEvent(req, {
-    eventName: ev.event,
-    eventId: `${stage}-${contactId}`, // one per contact per stage; repeated webhooks are de-duplicated by Meta
-    value: ev.value,
-    actionSource: "system_generated",
-    user: userData(new Request(req.url), {
-      email: ct.email || b.email, phone: ct.phone || b.phone,
-      firstName: ct.firstName || b.first_name, lastName: ct.lastName || b.last_name, externalId: contactId,
-      geo: { city: ct.city, state: ct.state, zip: ct.postalCode, country: ct.country },
-    }),
-  });
-
-  await ghl(`/contacts/${contactId}/notes`, { method: "POST", body: { body: `${ev.label}: ${ev.event} event worth $${ev.value} sent to Meta.` } });
-  return json({ ok: true, stage, event: ev.event, value: ev.value, sent: !!r.ok });
+  const r = await sendStageEvent(new Request(req.url), stage, contactId);
+  if (r.ok) {
+    await markSent(contactId, stage.key, { event: stage.event, value: stage.value, from: "webhook" });
+    await ghl(`/contacts/${contactId}/notes`, { method: "POST", body: { body: `Meta: ${stage.label} sent as ${stage.event}${stage.value ? ` ($${stage.value})` : ""}.` } });
+  }
+  return json({ ok: true, stage: stage.key, event: stage.event, value: stage.value, sent: !!r.ok });
 };

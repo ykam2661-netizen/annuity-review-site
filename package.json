@@ -1,5 +1,8 @@
 {
   "name": "annuity-review-site",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "dependencies": {
+    "@netlify/blobs": "^8.2.0"
+  }
 }
