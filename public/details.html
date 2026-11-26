@@ -29,7 +29,7 @@
 </div>
 <p class="brand-cap"><span data-c="brand"></span><br>Operated by <span data-c="legalEntity"></span></p>
 </main><div id="site-footer"></div>
-<script src="assets/config.js?v=5"></script><script src="assets/track.js?v=5"></script><script src="assets/site.js?v=5"></script>
+<script src="assets/config.js?v=5"></script><script src="assets/track.js?v=6"></script><script src="assets/site.js?v=5"></script>
 <script>
 /* Step 3 of 3: name, phone and email. One tap books the held time in GHL, sends the lead to the
    Project Blue form, and (on a phone) opens Messages with a note to the Project Blue number, so the
@@ -83,13 +83,16 @@
     var leadId = NCR.uuid(), id = NCR.uuid();
     var req = fetch("/api/confirm", { method: "POST", keepalive: true, headers: { "Content-Type": "application/json" }, body: JSON.stringify({
       fullName: n.value, phone: p.value, email: m.value, company: el("company").value, answers: answers, start: slot,
-      tz: Intl.DateTimeFormat().resolvedOptions().timeZone, leadEventId: leadId, eventId: id, attribution: NCR.attribution() }) })
+      tz: Intl.DateTimeFormat().resolvedOptions().timeZone, leadEventId: leadId, eventId: id, attribution: NCR.attribution(),
+      fbp: NCR.cookie("_fbp"), fbc: NCR.cookie("_fbc") }) })
       .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, status: r.status, data: j || {} }; }); })
       .catch(function () { return { ok: false, status: 0, data: {} }; });
     // On a phone, open Messages right away, inside the tap, so the person texts the Project Blue number first.
     if (phoneDevice) { NCR.ss.set("ncr_sms_opened", "1"); location.href = href; }
     req.then(function (r) {
       if (r.ok && r.data.confirmed) {
+        if (r.data.externalId) NCR.ss.set("ncr_ext", r.data.externalId);
+        NCR.rematch();
         NCR.pixel("SubmitApplication", leadId, { value: r.data.leadValue || 0, currency: "USD", content_name: "Free Retirement Review" });
         NCR.pixel("Schedule", id, { value: r.data.value || 0, currency: "USD", content_name: "Free Retirement Review" });
         NCR.ss.set("ncr_token", r.data.token || ""); NCR.ss.set("ncr_appt", r.data.start || slot); NCR.ss.set("ncr_slot", "");

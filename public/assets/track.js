@@ -33,14 +33,30 @@
       .catch(function () { return { ok: false, status: 0, data: {} }; });
   };
 
+  // Customer info for the pixel's advanced matching (the pixel hashes it before sending).
+  // Saved for the session once the person gives it, so every later event carries it too.
+  NCR.matchData = function () {
+    var o = {}, em = NCR.ss.get("ncr_email"), ph = NCR.ss.get("ncr_phone").replace(/\D/g, ""), full = NCR.ss.get("ncr_in_fullName").trim().split(/\s+/);
+    if (em) o.em = em.trim().toLowerCase();
+    if (ph) o.ph = ph.length === 10 ? "1" + ph : ph;
+    if (full[0]) o.fn = full[0].toLowerCase();
+    if (full.length > 1) o.ln = full.slice(1).join(" ").toLowerCase();
+    var ext = NCR.ss.get("ncr_ext"); if (ext) o.external_id = ext;
+    o.country = "us";
+    return o;
+  };
+  NCR.cookie = function (n) { var m = document.cookie.match(new RegExp("(?:^|;\\s*)" + n + "=([^;]+)")); return m ? decodeURIComponent(m[1]) : ""; };
+
   // Meta Pixel
   // Pages that set window.NCR_NO_PIXEL (the disqualified page) never load the pixel.
   if (C.metaPixelId && !NCR.preview && !window.NCR_NO_PIXEL) {
     !function (f, b, e, v, n, t, s) { if (f.fbq) return; n = f.fbq = function () { n.callMethod ? n.callMethod.apply(n, arguments) : n.queue.push(arguments); }; if (!f._fbq) f._fbq = n; n.push = n; n.loaded = !0; n.version = "2.0"; n.queue = []; t = b.createElement(e); t.async = !0; t.src = v; s = b.getElementsByTagName(e)[0]; s.parentNode.insertBefore(t, s); }(window, document, "script", "https://connect.facebook.net/en_US/fbevents.js");
-    fbq("init", C.metaPixelId);
+    fbq("init", C.metaPixelId, NCR.matchData());
     fbq("track", "PageView");
   }
   // Browser event; the server sends the same event_id through the Conversions API so Meta de-duplicates.
   NCR.pixel = function (name, eventId, data) { if (window.fbq) fbq("track", name, data || {}, { eventID: eventId }); };
+  // Call after saving new customer info so the next pixel events carry it.
+  NCR.rematch = function () { if (window.fbq && C.metaPixelId) fbq("init", C.metaPixelId, NCR.matchData()); };
   NCR.event = function (name, data) { if (window.fbq) fbq("trackCustom", name, data || {}); };
 })();

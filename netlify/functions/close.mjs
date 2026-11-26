@@ -32,6 +32,7 @@ export default async (req) => {
     user: userData(new Request(req.url), {
       email: ct.email || b.email, phone: ct.phone || b.phone,
       firstName: ct.firstName || b.first_name, lastName: ct.lastName || b.last_name, externalId: contactId,
+      geo: { city: ct.city, state: ct.state, zip: ct.postalCode, country: ct.country },
     }),
   });
 

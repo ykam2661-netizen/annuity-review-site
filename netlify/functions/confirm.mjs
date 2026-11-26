@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { json } from "../lib/ghl.mjs";
 import { createLead, bookCall, sendToProjectBlue } from "../lib/funnel.mjs";
 
@@ -19,10 +20,10 @@ export default async (req) => {
   if (!lead.ok) return json({ ok: false, error: lead.error }, lead.status);
 
   const [booked] = await Promise.all([
-    bookCall(req, { contactId: lead.contactId, tier: lead.tier, start: b.start, open: b.open, eventId: b.eventId }),
+    bookCall(req, { contactId: lead.contactId, tier: lead.tier, start: b.start, open: b.open, eventId: b.eventId, person: lead.person }),
     sendToProjectBlue({ name: lead.name, email: lead.email, phone: lead.phone, attribution: b.attribution, pageUrl: b.attribution?.landingPage }),
   ]);
   if (!booked.ok) return json({ ok: false, error: booked.error, token: lead.token, leadValue: lead.value }, booked.status);
 
-  return json({ ok: true, confirmed: true, appointmentId: booked.appointmentId, start: booked.start, value: booked.value, leadValue: lead.value, token: lead.token });
+  return json({ ok: true, confirmed: true, appointmentId: booked.appointmentId, start: booked.start, value: booked.value, leadValue: lead.value, token: lead.token, externalId: crypto.createHash("sha256").update(String(lead.contactId).trim().toLowerCase()).digest("hex") });
 };

@@ -1,5 +1,5 @@
 import { cfg, env, ghl, signToken, toE164 } from "./ghl.mjs";
-import { tierFor, valueFor, userData, sendEvent } from "./meta.mjs";
+import { tierFor, valueFor, userData, sendEvent, geoFrom } from "./meta.mjs";
 
 const LABELS = { retired: "Currently retired", worry: "Biggest retirement worry", savings: "Retirement savings", timeline: "Decision timeline" };
 const OPEN = ["Yes", "Depends on the Advisor", "No"];
@@ -21,6 +21,9 @@ export async function createLead(req, b) {
   const answers = b.answers && typeof b.answers === "object" ? b.answers : {};
   const attr = b.attribution && typeof b.attribution === "object" ? b.attribution : {};
   const tier = tierFor(answers.savings);
+  const geo = geoFrom(req);
+  const fbp = typeof b.fbp === "string" ? b.fbp.slice(0, 200) : undefined;
+  const fbc = typeof b.fbc === "string" ? b.fbc.slice(0, 400) : undefined;
   const value = valueFor(tier, "application");
 
   const up = await ghl("/contacts/upsert", {
@@ -33,6 +36,10 @@ export async function createLead(req, b) {
       email,
       phone,
       timezone: typeof b.tz === "string" ? b.tz.slice(0, 60) : undefined,
+      city: geo.city,
+      state: geo.state,
+      postalCode: geo.zip,
+      country: geo.country,
       source: "Next Chapter Retirement - Annuity Review Site",
       tags: [c.tag],
     },
@@ -56,14 +63,15 @@ export async function createLead(req, b) {
     eventId: typeof b.leadEventId === "string" ? b.leadEventId.slice(0, 64) : "",
     value,
     sourceUrl: typeof attr.landingPage === "string" ? attr.landingPage : undefined,
-    user: userData(req, { email, phone, firstName, lastName, externalId: contactId, fbclid: attr.fbclid, fbclidAt: attr.fbclidAt }),
+    user: userData(req, { email, phone, firstName, lastName, externalId: contactId, fbclid: attr.fbclid, fbclidAt: attr.fbclidAt, fbp, fbc, geo }),
   });
 
-  return { ok: true, contactId, tier, value, token: signToken(contactId, tier), name, email, phone };
+  const person = { email, phone, firstName, lastName, fbclid: attr.fbclid, fbclidAt: attr.fbclidAt, fbp, fbc, geo };
+  return { ok: true, contactId, tier, value, token: signToken(contactId, tier), name, email, phone, person };
 }
 
 // Put the appointment on the GHL calendar for an existing contact, then send the server-side Schedule event.
-export async function bookCall(req, { contactId, tier, start, open, eventId }) {
+export async function bookCall(req, { contactId, tier, start, open, eventId, person, sourceUrl }) {
   const value = valueFor(tier, "schedule");
   const startMs = Date.parse(start);
   if (!startMs || startMs < Date.now()) return { ok: false, status: 400, error: "bad_time" };
@@ -97,13 +105,19 @@ export async function bookCall(req, { contactId, tier, start, open, eventId }) {
     await ghl(`/contacts/${contactId}/notes`, { method: "POST", body: { body: `Booked Free Retirement Review.\n• Open to discussing annuities: ${answer}` } });
   }
 
-  // Server-side Schedule event, matched to the person with their GHL contact details.
-  const ct = (await ghl(`/contacts/${contactId}`)).data?.contact || {};
+  // Server-side Schedule event, with the same match data as the application event.
+  // Without person details (old booking step), read them from the GHL contact.
+  let p = person;
+  if (!p) {
+    const ct = (await ghl(`/contacts/${contactId}`)).data?.contact || {};
+    p = { email: ct.email, phone: ct.phone, firstName: ct.firstName, lastName: ct.lastName, geo: { city: ct.city, state: ct.state, zip: ct.postalCode, country: ct.country } };
+  }
   await sendEvent(req, {
     eventName: "Schedule",
     eventId: typeof eventId === "string" ? eventId.slice(0, 64) : "",
     value,
-    user: userData(req, { email: ct.email, phone: ct.phone, firstName: ct.firstName, lastName: ct.lastName, externalId: contactId }),
+    sourceUrl,
+    user: userData(req, { ...p, externalId: contactId }),
   });
 
   return { ok: true, appointmentId: id, start, value };

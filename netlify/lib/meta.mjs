@@ -32,21 +32,55 @@ function cookie(req, name) {
   return m ? decodeURIComponent(m[1]) : undefined;
 }
 
-// Everything Meta needs to match the event to a person, hashed where Meta requires it.
-export function userData(req, { email, phone, firstName, lastName, externalId, fbclid, fbclidAt }) {
-  let fbc = cookie(req, "_fbc");
-  if (!fbc && fbclid) fbc = `fb.1.${fbclidAt || Date.now()}.${fbclid}`;
+// Visitor location from Netlify's edge (x-nf-geo header). Used for Meta matching and saved on the GHL contact.
+export function geoFrom(req) {
+  try {
+    const raw = req.headers.get("x-nf-geo");
+    if (!raw) return {};
+    const g = JSON.parse(raw.trim().startsWith("{") ? raw : Buffer.from(raw, "base64").toString("utf8"));
+    return {
+      city: g.city || undefined,
+      state: g.subdivision?.code || undefined,
+      zip: g.postal_code || g.postalCode || undefined,
+      country: g.country?.code || undefined,
+    };
+  } catch {
+    return {};
+  }
+}
+
+const norm = {
+  city: (v) => String(v || "").toLowerCase().replace(/[^a-z]/g, ""),
+  state: (v) => String(v || "").toLowerCase().replace(/[^a-z]/g, "").slice(0, 2),
+  zip: (v) => String(v || "").toLowerCase().replace(/\s+/g, "").split("-")[0].slice(0, 5),
+  country: (v) => String(v || "").toLowerCase().replace(/[^a-z]/g, "").slice(0, 2),
+  phone: (v) => {
+    const d = String(v || "").replace(/\D/g, "");
+    return d.length === 10 ? "1" + d : d;
+  },
+};
+
+// Everything Meta can use to match the event to a person, hashed where Meta requires it.
+// Pass geo (city/state/zip/country) when known; otherwise it is read from the request.
+export function userData(req, { email, phone, firstName, lastName, externalId, fbclid, fbclidAt, fbp, fbc, geo, ip, ua } = {}) {
+  let _fbc = fbc || cookie(req, "_fbc");
+  if (!_fbc && fbclid) _fbc = `fb.1.${fbclidAt || Date.now()}.${fbclid}`;
+  const g = { ...geoFrom(req), ...Object.fromEntries(Object.entries(geo || {}).filter(([, v]) => v)) };
+  const h = (v) => (v ? [sha(v)] : undefined);
   return {
-    em: email ? [sha(email)] : undefined,
-    ph: phone ? [sha(String(phone).replace(/\D/g, ""))] : undefined,
-    fn: firstName ? [sha(firstName)] : undefined,
-    ln: lastName ? [sha(lastName)] : undefined,
-    country: [sha("us")],
-    external_id: externalId ? [sha(externalId)] : undefined,
-    client_ip_address: req.headers.get("x-nf-client-connection-ip") || req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || undefined,
-    client_user_agent: req.headers.get("user-agent") || undefined,
-    fbp: cookie(req, "_fbp"),
-    fbc,
+    em: h(email),
+    ph: h(norm.phone(phone)),
+    fn: h(firstName),
+    ln: h(lastName),
+    ct: h(norm.city(g.city)),
+    st: h(norm.state(g.state)),
+    zp: h(norm.zip(g.zip)),
+    country: h(norm.country(g.country) || "us"),
+    external_id: h(externalId),
+    client_ip_address: ip || req.headers.get("x-nf-client-connection-ip") || req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || undefined,
+    client_user_agent: ua || req.headers.get("user-agent") || undefined,
+    fbp: fbp || cookie(req, "_fbp"),
+    fbc: _fbc,
   };
 }
 
@@ -76,7 +110,7 @@ export async function sendEvent(req, { eventName, eventId, value, user, sourceUr
     });
     const t = await r.text();
     if (!r.ok) console.error(`CAPI ${eventName} -> ${r.status}`, t.slice(0, 400));
-    else console.log(`CAPI ${eventName} ok`, t.slice(0, 200));
+    else console.log(`CAPI ${eventName} ok`, t.slice(0, 200), "keys:", Object.keys(user || {}).filter((k) => user[k]).join(","));
     return { ok: r.ok };
   } catch (e) {
     console.error(`CAPI ${eventName} failed`, e?.message);
