@@ -54,11 +54,31 @@ const norm = {
   },
 };
 
+// Meta's Click ID. The fbclid is case sensitive and must reach Meta exactly as it appeared in the
+// ad URL: never lower-cased, trimmed to a length, or re-encoded. Format: fb.<subdomainIndex>.<ms timestamp>.<fbclid>
+// A value that does not look like that is rebuilt from the raw fbclid when we have it, otherwise left out
+// (Meta flags "modified fbclid" on anything it cannot recognise, which hurts attribution more than no fbc).
+const FBC_RE = /^fb\.\d+\.\d{13}\.[A-Za-z0-9_-]+$/;
+const FBCLID_RE = /^[A-Za-z0-9_-]+$/;
+export function buildFbc({ fbc, fbclid, fbclidAt } = {}) {
+  const raw = typeof fbc === "string" ? fbc.trim() : "";
+  if (raw && FBC_RE.test(raw)) return raw;
+  const id = typeof fbclid === "string" ? fbclid.trim() : "";
+  if (id && FBCLID_RE.test(id)) {
+    const at = Number(fbclidAt);
+    const ts = Number.isFinite(at) && at > 1e12 && at <= Date.now() + 60000 ? Math.floor(at) : Date.now();
+    return `fb.1.${ts}.${id}`;
+  }
+  // Last resort: the raw cookie value is malformed but still carries a Click ID we can recover.
+  const m = raw.match(/^fb\.(\d+)\.(\d{13})\.(.+)$/);
+  if (m && FBCLID_RE.test(m[3])) return raw;
+  return undefined;
+}
+
 // Everything Meta can use to match the event to a person, hashed where Meta requires it.
 // Pass geo (city/state/zip/country) when known; otherwise it is read from the request.
 export function userData(req, { email, phone, firstName, lastName, externalId, fbclid, fbclidAt, fbp, fbc, geo, ip, ua } = {}) {
-  let _fbc = fbc || cookie(req, "_fbc");
-  if (!_fbc && fbclid) _fbc = `fb.1.${fbclidAt || Date.now()}.${fbclid}`;
+  const _fbc = buildFbc({ fbc: fbc || cookie(req, "_fbc"), fbclid, fbclidAt });
   const g = { ...geoFrom(req), ...Object.fromEntries(Object.entries(geo || {}).filter(([, v]) => v)) };
   const h = (v) => (v ? [sha(v)] : undefined);
   return {

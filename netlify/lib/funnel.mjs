@@ -24,7 +24,8 @@ export async function createLead(req, b) {
   const tier = tierFor(answers.savings);
   const geo = geoFrom(req);
   const fbp = typeof b.fbp === "string" ? b.fbp.slice(0, 200) : undefined;
-  const fbc = typeof b.fbc === "string" ? b.fbc.slice(0, 400) : undefined;
+  // Never shorten the Click ID: a truncated fbclid is rejected by Meta as "modified". Validated in userData().
+  const fbc = typeof b.fbc === "string" && b.fbc.length <= 4096 ? b.fbc : undefined;
   const value = valueFor(tier, "application");
 
   const up = await ghl("/contacts/upsert", {

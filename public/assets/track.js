@@ -18,7 +18,12 @@
   // Keep UTM / click IDs from the landing URL for the whole session so they reach GHL.
   var keys = ["utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term", "fbclid", "gclid"];
   keys.forEach(function (k) { var v = params.get(k); if (v) NCR.ss.set("ncr_" + k, v); });
-  if (params.get("fbclid")) NCR.ss.set("ncr_fbclidAt", String(Date.now()));
+  // Click IDs are case sensitive and must be kept exactly as in the URL (URLSearchParams would turn "+" into a space).
+  ["fbclid", "gclid"].forEach(function (k) {
+    var m = location.search.match(new RegExp("[?&]" + k + "=([^&#]*)"));
+    if (m && m[1]) { var v = m[1]; try { v = decodeURIComponent(v); } catch (e) {} NCR.ss.set("ncr_" + k, v); }
+  });
+  if (NCR.ss.get("ncr_fbclid") && location.search.indexOf("fbclid=") !== -1) NCR.ss.set("ncr_fbclidAt", String(Date.now()));
   NCR.attribution = function () {
     var o = {}; keys.forEach(function (k) { var v = NCR.ss.get("ncr_" + k); if (v) o[k] = v; });
     if (o.fbclid) o.fbclidAt = Number(NCR.ss.get("ncr_fbclidAt")) || undefined;
