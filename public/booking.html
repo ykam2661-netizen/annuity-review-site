@@ -25,6 +25,10 @@
   var taken = /[?&]taken=1/.test(location.search);
   NCR.event("Booking_Viewed");
   var tz = Intl.DateTimeFormat().resolvedOptions().timeZone, days = [], day = 0;
+  // Name the visitor's time zone everywhere a time is shown, e.g. "Pacific Time (PST)", so nobody books in the wrong zone.
+  function zoneName(style) { try { var p = new Intl.DateTimeFormat("en-US", { timeZoneName: style }).formatToParts(new Date()); for (var i = 0; i < p.length; i++) if (p[i].type === "timeZoneName") return p[i].value; } catch (x) {} return ""; }
+  var zoneLong = zoneName("longGeneric") || zoneName("long") || tz, zoneShort = zoneName("short");
+  var zoneLabel = zoneLong + (zoneShort && zoneShort !== zoneLong ? " (" + zoneShort + ")" : "");
   var dayFmt = new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
   var timeFmt = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" });
   var chip = function (cls, text, on) { var b = document.createElement("button"); b.type = "button"; b.className = cls; b.textContent = text; b.addEventListener("click", on); return b; };
@@ -41,7 +45,7 @@
     [["Morning", 0, 12], ["Afternoon", 12, 17], ["Evening", 17, 24]].forEach(function (g) {
       var slots = days[day].slots.filter(function (s) { var h = new Date(s).getHours(); return h >= g[1] && h < g[2]; });
       if (!slots.length) return;
-      var h = document.createElement("h3"); h.className = "t-group"; h.textContent = g[0]; box.appendChild(h);
+      var h = document.createElement("h3"); h.className = "t-group"; h.textContent = g[0] + (zoneShort ? " (" + zoneShort + ")" : ""); box.appendChild(h);
       var wrap = document.createElement("div"); wrap.className = "t-grid";
       slots.forEach(function (s) { wrap.appendChild(chip("time", timeFmt.format(new Date(s)), function () { pick(s); })); });
       box.appendChild(wrap);
@@ -58,7 +62,9 @@
       if (!d.ok) throw 0;
       days = d.days; day = 0;
       if (!days.length) { el("calStatus").textContent = "No times are open right now. We'll reach out to you shortly."; return; }
-      el("calStatus").textContent = (taken ? "That time was just taken. Please choose another. " : "") + "Times shown in your local time."; renderDays();
+      var st = el("calStatus"); st.textContent = (taken ? "That time was just taken. Please choose another. " : "") + "All times are in ";
+      var zb = document.createElement("strong"); zb.style.color = "var(--navy)"; zb.textContent = zoneLabel; st.appendChild(zb); st.appendChild(document.createTextNode(", your local time."));
+      renderDays();
     }).catch(function () { el("calStatus").textContent = "We couldn't load the calendar. Please refresh the page."; });
   }
   load();
