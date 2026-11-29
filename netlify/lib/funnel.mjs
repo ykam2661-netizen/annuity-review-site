@@ -178,3 +178,36 @@ export async function sendToProjectBlue({ name, email, phone, attribution, pageU
     return false;
   }
 }
+
+/* ---------- Tracker sheet ----------
+   Each booked lead's survey answers go to the "Survey" tab of the NCR Meta + Funnel Tracker sheet
+   (Make scenario 10256706). The Leads tab looks them up by contact ID. */
+const TRACKER_HOOK = () => env("TRACKER_SURVEY_HOOK") || "https://hook.eu2.make.com/eiar8vrbug957sw2fb69rug7xiigfe2v";
+// Make pastes these into a JSON body as text, so drop characters that would break it.
+const cell = (v, n = 200) => String(v ?? "").replace(/["\\\r\n\t]/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
+
+export async function sendToTracker({ contactId, name, email, phone, answers, start, tz, attribution }) {
+  try {
+    const a = answers && typeof answers === "object" ? answers : {};
+    const attr = attribution && typeof attribution === "object" ? attribution : {};
+    const zone = (() => { try { new Intl.DateTimeFormat("en-US", { timeZone: tz }); return tz; } catch { return "America/New_York"; } })();
+    const fmt = (o, d) => new Intl.DateTimeFormat("en-US", o).format(d);
+    const now = new Date();
+    const when = start ? new Date(start) : null;
+    const body = {
+      date: fmt({ timeZone: "America/Los_Angeles", year: "numeric", month: "2-digit", day: "2-digit" }, now).replace(/(\d+)\/(\d+)\/(\d+)/, "$3-$1-$2"),
+      time: fmt({ timeZone: "America/Los_Angeles", hour: "numeric", minute: "2-digit" }, now),
+      contactId: cell(contactId, 60), name: cell(name, 120), phone: cell(phone, 30), email: cell(email, 200),
+      savings: cell(a.savings), retired: cell(a.retired), worry: cell(a.worry), timeline: cell(a.timeline),
+      callTime: when ? cell(fmt({ timeZone: zone, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" }, when)) : "",
+      tz: cell(zone, 60),
+      campaign: cell(attr.utm_campaign), ad: cell(attr.utm_content), adset: cell(attr.utm_term), source: cell(attr.utm_source || (attr.fbclid ? "facebook" : "")),
+    };
+    const ok = await withTimeout(fetch(TRACKER_HOOK(), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then((r) => r.ok).catch(() => false), 4000);
+    if (!ok) console.error("Tracker sheet send failed or timed out");
+    return !!ok;
+  } catch (e) {
+    console.error("Tracker sheet send error", e?.message);
+    return false;
+  }
+}
